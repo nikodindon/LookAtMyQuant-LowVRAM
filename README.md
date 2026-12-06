@@ -2,12 +2,12 @@
 
 # LookAtMyQuant · LowVRAM
 
-**Big models. Small GPUs. Second life for old hardware.**
+**Less VRAM. More intelligence. Fast prefill, long context.**
 
 ![Status](https://img.shields.io/badge/status-experimental-orange)
 ![Pascal](https://img.shields.io/badge/Pascal-SM61-76B900)
 ![VRAM](https://img.shields.io/badge/VRAM-4%20GB-blue)
-![Context goal](https://img.shields.io/badge/context%20goal-128K-purple)
+![Context goal](https://img.shields.io/badge/context%20goal-128K%20to%20256K-purple)
 
 An experimental adaptation of [LookAtMyQuant](https://github.com/ShinMegamiBoson/lookatmyquant) for memory-constrained NVIDIA GPUs.
 
@@ -17,9 +17,53 @@ An experimental adaptation of [LookAtMyQuant](https://github.com/ShinMegamiBoson
 
 ## Why this project?
 
-Can a decade-old GPU run a 35-billion-parameter MoE model by treating VRAM, system RAM and NVMe as a coordinated memory hierarchy? Our initial experiment says yes for a minimal completion. Practical chat, long contexts and performance optimization remain open engineering challenges.
+**December 2026 repositioning:** fitting a 35B MoE into 4 GB of VRAM is no longer the main goal. The project aims to make Qwen4 35B-A3B a practical daily local coding and chat model on older GPUs, with fast prompt ingestion, sustained decoding and very long context stored primarily in host memory.
 
-This is an experimental effort, not a production-ready runtime or a claim that every 4 GB GPU is supported. Preserve upstream attribution and licensing; consult the upstream license before distributing modifications.
+Our historical Qwen3.6 35B Q3 setup on a GTX 1050 Mobile / 16 GB RAM achieved approximately 10–12 tok/s decode and 150–200 tok/s prefill with llama.cpp (`-ngl 99 --n-cpu-moe 40`). Large contexts were possible in host RAM at reduced speed. These are operator-reported historical measurements, not controlled comparisons. Qwen4 is considered a more capable target by the project owner, but its additional architectural complexity (N-gram/Engram-like memory, sparse attention, recurrent state and hyper-connections) requires profiling rather than assumptions about the bottleneck.
+
+### Primary target
+
+| Component | Target |
+|---|---|
+| GPU | GTX 1650 Super, Turing, 4 GB GDDR6 |
+| CPU | Ryzen 5 1600 AF, 6 cores / 12 threads |
+| Host RAM | 32 GB |
+| Storage | SSD to be installed; cold weights and optional state spill |
+| Secondary test platform | GTX 1050 Mobile, 16 GB RAM, NVMe, Pascal |
+| Workload | Qwen4 35B-A3B, local chat and coding agents (OpenCode, optionally Genesis) |
+
+### Research targets (not delivered features)
+
+| Metric | Initial | Advanced | Stretch |
+|---|---:|---:|---:|
+| Uncached prefill | 30 tok/s | 75 tok/s | 150–200 tok/s |
+| Decode | 10 tok/s | 15 tok/s | 20 tok/s |
+| Total context | 8–32K | 64–128K | 256K (262,144 tokens) |
+| Weights | Q2 or compact native format | Q3-class quality | Higher quality if memory permits |
+
+Final long-context goals are **131,072 and 262,144 total tokens**, with host-resident attention/index/recurrent state as appropriate and bounded GPU staging. Slower generation at long context is acceptable; correctness, stability, no silent truncation and usable memory consumption matter more than maintaining peak short-context speed. A fast cold prefill and efficient reuse of existing conversation state are separate requirements.
+
+### Reference experiment: Magnitude 0.3.18
+
+On the secondary GTX 1050 / 16 GB / NVMe platform, Qwen4 UD-Q2_K_XL (28.6 GB reported), Vulkan, 32K configured, no speculative drafter:
+
+- 13 completed short decode trials: mean 9.81, median 10.30, maximum 10.39 tok/s.
+- Prefill: 3.46 tok/s at 35 tokens; 12.24 at 482; 15.05 at 1,862 (TTFT 123.80 s).
+- GPU activity averaged 97.72% prefill and 87.17% decode; this is temporal activity, not achieved FLOPS.
+- Decode PCIe RX ~3.4 GB/s; SSD reads ~58.86 MB/s. Disk reads correlated negatively with throughput, but causality is not isolated.
+- Nominal 4K prefill timed out; GPU remained active after HTTP cancellation. Thermal guard stopped another run at 85°C.
+- Prefix cache was not demonstrated: repeated 35-token requests had zero reused tokens. Source inspection reported an adaptive nominal 64-token threshold; longer controlled tests are needed.
+- No completed 512-token endurance run, no controlled cross-engine comparison, no validated 128K/256K context.
+
+Reference: [Magnitude source revision](https://github.com/magnitudedev/magnitude/tree/b921e76d6ed7f79ba9307a96828dc8b9b0ddfa40). The figures above are from the local OpenCode research campaign; raw logs are not published in this repository yet.
+
+### Engineering direction
+
+Prioritize profiling and bounded, batched prefill: separate N-gram gathers, sparse attention, recurrent updates, expert dispatch, quantized GEMM and output projection. Experiment with grouping tokens by expert, microbatch sizes and CPU/GPU placement. Optimize decode separately through hierarchical expert caches, reusable staging buffers and asynchronous transfers. Preserve exact model semantics and validate deterministic outputs before claiming speedups.
+
+Study Magnitude, llama.cpp (including relevant experimental forks) and LookAtMyQuant as reference implementations. The current fork is a research laboratory, not a commitment to a specific backend. Select the eventual architecture using controlled benchmarks, compatibility and licensing. No third-party code reuse without license review and attribution.
+
+This is experimental software, not a production-ready runtime.
 
 ## First success
 
@@ -85,7 +129,7 @@ lamq generate shinmegamiboson/Qwen4-35B-A3B-LookAtMyQuant-3.5-10.6GB \
 ```mermaid
 flowchart TD
   GPU["GPU / 4 GB VRAM: hot weights and bounded compute buffers"]
-  RAM["Host RAM / 16 GB: proposed KV cache and expert staging"]
+  RAM["Host RAM / 32 GB: proposed long-context state and expert staging"]
   SSD["NVMe: cold expert weights"]
   GPU <--> RAM
   RAM <--> SSD
@@ -96,11 +140,13 @@ This diagram describes the target, not features already implemented in the fork.
 ## Roadmap at a glance
 
 - [x] Minimal CUDA generation on Pascal
-- [ ] Reproducible benchmark matrix and memory profiling
+- [x] External Magnitude reference campaign on Pascal (short decode and partial prefill)
+- [ ] Reproducible target-machine benchmark matrix and component profiling
+- [ ] Fast prefill and prefix-state reuse for coding agents
 - [ ] Bounded prefill and last-token-only logits where appropriate
 - [ ] Blockwise or fused low-memory output projection
 - [ ] Host-resident KV cache and optional quantization
-- [ ] Progressive validation through 128K context
+- [ ] Progressive validation through 128K and 256K context
 - [ ] Compare against llama.cpp on equivalent hardware and model settings
 
 See [ROADMAP.md](ROADMAP.md) for milestones and acceptance criteria.
