@@ -1,6 +1,6 @@
 # Engineering roadmap — Fast prefill, long context
 
-> Experimental plan — 2026-12-06. Checked items are observed results, not new implementation claims.
+> Experimental plan — updated 2026-12-07. Checked items are observed results, not new implementation claims.
 
 ## Repositioning — December 2026
 
@@ -13,10 +13,24 @@ External Magnitude 0.3.18 reference: 13 short decode trials, mean 9.81, median 1
 | Metric | Initial gate | Advanced | Stretch |
 |---|---:|---:|---:|
 | Uncached prefill | 30 tok/s | 75 tok/s | 150–200 tok/s |
-| Short-context decode | 10 tok/s | 15 tok/s | 20 tok/s |
+| Short-context decode | Reproduce ~33 tok/s reference | 40 tok/s | 50 tok/s (MTP optional) |
 | Total context | 8–32K | 64–128K | 256K (262,144 tokens) |
 
 These are research goals, not predictions. Prefill is the primary optimization metric. Lower throughput at long context is explicitly acceptable. The eventual backend is not predetermined: compare LookAtMyQuant, Magnitude, llama.cpp and relevant forks under controlled conditions; review licenses before code reuse.
+
+## December 7 — New target-machine baseline and decision gate
+
+- [x] External llama.cpp b12974: 33.19 tok/s over 908 tokens, IQ1_M, 2K context, F16 KV, no MTP; prefill 17.07 tok/s on 28 tokens. Historical single-run reference, not a controlled regression threshold.
+- [x] Review tagged ClassLRU source: grouped banks, eight frequency classes, 128-token score half-life, protected current selections, batched async uploads, router readback synchronization, optional CPU miss branch.
+- [x] Compare native Qwen4 cold expert and prefill paths in fork main.
+- [ ] Establish controlled reference and capture exact full SHA, model hash and request, reproduce >=3 times.
+- [ ] Profile PLE residency, pinned host buffers, PCIe width, GPU-first misses and graph splits independently.
+- [ ] Prioritize long uncached prefill and cache-aware batching; tune before rewriting.
+- [ ] Trace/replay cache policies and validate against upstream tuner; measure missed bytes and stalls, not only hits.
+- [ ] Evaluate independent PLE/expert quantization and quality, host-resident KV/index state at 128K/256K.
+- [ ] Use llama.cpp as practical reference and near-term execution arm; retain native LAMQ as compact-format research arm. Decide integration/fork only after matched benchmarks; no wholesale rewrite now.
+
+Details: [research note](research/2026-12-07-llamacpp-baseline.md) and [benchmark protocol](BENCHMARK_PROTOCOL.md).
 
 ## M0 — Establish a baseline
 
@@ -32,7 +46,7 @@ These are research goals, not predictions. Prefill is the primary optimization m
 
 ## M0b — Component profiling (priority)
 
-- [ ] Install SSD on target PC; benchmark identical GGUF, prompts, context, thinking and cache conditions across supported engines.
+- [ ] Benchmark HDD baseline then SSD on target PC; benchmark identical GGUF, prompts, context, thinking and cache conditions across supported engines.
 - [ ] Pin versions and checkpoint; isolate cold runtime, warm expert cache, prefix reuse and thermal effects.
 - [ ] Profile N-gram gathers, QSA/index selection, recurrent updates, hyper-connections, MoE routing, expert GEMM and output projection separately.
 - [ ] Measure component time, bytes transferred, synchronization, tensor shapes and peak allocations.
@@ -69,7 +83,9 @@ These are research goals, not predictions. Prefill is the primary optimization m
 - [ ] Batch N-gram gathers, tile QSA, optimize recurrent updates and avoid unnecessary synchronization.
 - [ ] Use separate placement strategies for prefill and decode if beneficial.
 - [ ] Study Magnitude's aligned reads, host cache, route lookahead, staging and separate Vulkan transfer queue.
-- [ ] Compare LRU and utility-based admission, reusable buffers and async copies; measure hits, misses, bytes and stalls.
+- [ ] Compare LRU, ClassLRU, LFU, trace-derived cost-aware admission and per-group allocation, reusable buffers and async copies; measure hits, misses, bytes and stalls.
+- [ ] Avoid mandatory CPU expert compute for RAM-resident weights; GPU-first policy on target, adaptive CPU share only where measured beneficial.
+- [ ] Separate PLE residency from expert caches; test pinned staging vs full pinned weights, preserve memory for context.
 - [ ] Benchmark uncached 128–8192-token prompts and report TTFT. Pursue 30, 75, then 150–200 tok/s on target.
 
 **Gate:** correct outputs, bounded memory and controlled end-to-end improvements. No claims of overlap based solely on GPU activity.
@@ -103,7 +119,7 @@ These are research goals, not predictions. Prefill is the primary optimization m
 ## M5 — Daily driver
 
 - [ ] Validate sustained decode and quality across quantizations.
-- [ ] Explore DFlash2 only after stable base runtime and validated memory budget.
+- [ ] Explore MTP and DFlash2 only after stable non-speculative baseline and validated memory budget; measure acceptance, verification overhead and quality. 40–50 tok/s stretch, not demonstrated.
 - [ ] Provide OpenAI-compatible streaming API, reliable cancellation, thinking controls, tool calling and prefix reuse.
 - [ ] Validate real multi-turn OpenCode workflows; optional Genesis integration.
 - [ ] Select final backend based on measurements and licensing; preserve attribution.
