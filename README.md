@@ -9,9 +9,9 @@
 ![VRAM](https://img.shields.io/badge/VRAM-4%20GB-blue)
 ![Context goal](https://img.shields.io/badge/context%20goal-128K%20to%20256K-purple)
 
-An experimental adaptation of [LookAtMyQuant](https://github.com/ShinMegamiBoson/lookatmyquant) for memory-constrained NVIDIA GPUs.
+A low-VRAM inference research project originating as an experimental adaptation of [LookAtMyQuant](https://github.com/ShinMegamiBoson/lookatmyquant) for memory-constrained NVIDIA GPUs.
 
-[Roadmap](ROADMAP.md) · [Experimental baseline](#first-success) · [Reproduce](#reproduce) · [Original documentation](README.upstream.md)
+[Roadmap](ROADMAP.md) · [Benchmark protocol](BENCHMARK_PROTOCOL.md) · [33.19 tok/s milestone](research/2026-12-07-llamacpp-baseline.md) · [Experimental baseline](#first-success) · [Reproduce](#reproduce) · [Original documentation](README.upstream.md)
 
 </div>
 
@@ -32,14 +32,22 @@ Our historical Qwen3.6 35B Q3 setup on a GTX 1050 Mobile / 16 GB RAM achieved ap
 | Secondary test platform | GTX 1050 Mobile, 16 GB RAM, NVMe, Pascal |
 | Workload | Qwen4 35B-A3B, local chat and coding agents (OpenCode, optionally Genesis) |
 
+### December 7 breakthrough: 33.19 tok/s on the target GPU
+
+Using stock llama.cpp b12974 (local reported SHA 72a780e), CUDA, Bartowski Qwen4 IQ1_M (20.29 GiB), 32 GB RAM and HDD, the target GTX 1650 Super delivered 33.19 tok/s over 908 generated tokens, with 28 prompt tokens at 17.07 tok/s, 2K configured context, F16 KV and no MTP. This is an external reference, not a feature delivered by this fork. Earlier runs: 2.67, 4.67, 14.17 tok/s. The best setup uses host-resident PLE and experts, pinned host allocation and a 1,000 MiB dynamic GPU expert cache with CPU miss share zero. The change from share .5 to zero coincided with graph splits falling from 122 to 42; causal timing breakdown remains open.
+
+The key design principle is to decouple **weight residency from compute placement**. GPU-first expert execution is the leading policy for this machine, not universally optimal. Prefill remains the primary unsolved problem; the 28-token measurement does not establish long-prompt throughput. Quality of IQ1_M versus higher quantizations and long context remain unvalidated.
+
+Read the [detailed research note, exact reference command and code comparison](research/2026-12-07-llamacpp-baseline.md) and [automated benchmark protocol](BENCHMARK_PROTOCOL.md). Preserve the earlier native and Magnitude experiments as independent historical baselines.
+
 ### Research targets (not delivered features)
 
 | Metric | Initial | Advanced | Stretch |
 |---|---:|---:|---:|
 | Uncached prefill | 30 tok/s | 75 tok/s | 150–200 tok/s |
-| Decode | 10 tok/s | 15 tok/s | 20 tok/s |
+| Short-context decode | Reproduce ~33 tok/s reference | 40 tok/s | 50 tok/s (MTP optional) |
 | Total context | 8–32K | 64–128K | 256K (262,144 tokens) |
-| Weights | Q2 or compact native format | Q3-class quality | Higher quality if memory permits |
+| Weights | IQ1_M reference / compact native | IQ2/Q2 with matched quality tests | Higher quality if memory permits |
 
 Final long-context goals are **131,072 and 262,144 total tokens**, with host-resident attention/index/recurrent state as appropriate and bounded GPU staging. Slower generation at long context is acceptable; correctness, stability, no silent truncation and usable memory consumption matter more than maintaining peak short-context speed. A fast cold prefill and efficient reuse of existing conversation state are separate requirements.
 
@@ -61,7 +69,7 @@ Reference: [Magnitude source revision](https://github.com/magnitudedev/magnitude
 
 Prioritize profiling and bounded, batched prefill: separate N-gram gathers, sparse attention, recurrent updates, expert dispatch, quantized GEMM and output projection. Experiment with grouping tokens by expert, microbatch sizes and CPU/GPU placement. Optimize decode separately through hierarchical expert caches, reusable staging buffers and asynchronous transfers. Preserve exact model semantics and validate deterministic outputs before claiming speedups.
 
-Study Magnitude, llama.cpp (including relevant experimental forks) and LookAtMyQuant as reference implementations. The current fork is a research laboratory, not a commitment to a specific backend. Select the eventual architecture using controlled benchmarks, compatibility and licensing. No third-party code reuse without license review and attribution.
+Study Magnitude, llama.cpp (including relevant experimental forks) and LookAtMyQuant as reference implementations. Stock llama.cpp is now the near-term execution and optimization reference; the native LookAtMyQuant path remains a compact-format research arm. The current fork is a research laboratory, not a commitment to a specific backend. Select the eventual architecture using controlled benchmarks, compatibility and licensing. No third-party code reuse without license review and attribution.
 
 This is experimental software, not a production-ready runtime.
 
@@ -141,6 +149,9 @@ This diagram describes the target, not features already implemented in the fork.
 
 - [x] Minimal CUDA generation on Pascal
 - [x] External Magnitude reference campaign on Pascal (short decode and partial prefill)
+- [x] External llama.cpp 33.19 tok/s single-run target-machine milestone
+- [ ] Reproduce milestone under controlled requests and profile long prefill
+- [ ] Trace/replay ClassLRU and compare cost-aware bank allocation and GPU-first scheduling
 - [ ] Reproducible target-machine benchmark matrix and component profiling
 - [ ] Fast prefill and prefix-state reuse for coding agents
 - [ ] Bounded prefill and last-token-only logits where appropriate
